@@ -1,14 +1,255 @@
-<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Strass Go — Mode jour 3D</title><meta name="claude:search" content="Strass Go mode jour photomaillage 3D Strasbourg cathédrale">
-<style>html,body{margin:0;background:#e9eef2;color:#fff;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}#c{position:fixed;inset:0;width:100%;height:100%;display:block}
-main{position:relative;z-index:1}section{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:0 20px}
-.card{max-width:440px;background:linear-gradient(160deg,rgba(8,9,14,.34),rgba(8,9,14,.16));backdrop-filter:blur(6px) saturate(1.4);-webkit-backdrop-filter:blur(6px) saturate(1.4);border:1px solid rgba(255,255,255,.14);border-radius:22px;padding:22px 24px;box-shadow:0 10px 30px rgba(0,0,0,.25);text-shadow:0 1px 2px rgba(0,0,0,.8)}
-h1{font-size:34px;margin:0 0 8px;letter-spacing:-.02em}h2{margin:0 0 6px;font-size:24px}p{margin:0;line-height:1.5;opacity:.95}
-#pb{position:fixed;left:0;right:0;top:0;height:3px;z-index:3;background:rgba(255,255,255,.18);transition:opacity .8s .4s}#pb.ok{opacity:0}#bar{display:block;height:100%;background:linear-gradient(90deg,#ffb347,#ff5f6d);transform:scaleX(0);transform-origin:0 50%;transition:transform .35s ease}html,body{background:#eef1ef}
-.attr{position:fixed;right:10px;bottom:8px;z-index:2;font-size:10.5px;opacity:.85;text-shadow:0 1px 2px #000}</style></head><body>
-<canvas id="c"></canvas><div id="pb"><i id="bar"></i></div>
-<main><section><div class="card"><h1>Strass Go</h1><p>Strasbourg en 3D réelle, de jour. Défilez pour survoler la Grande Île.</p></div></section>
-<section><div class="card"><h2>La cathédrale</h2><p>Photomaillage aérien 2022, texturé, au centimètre près.</p></div></section>
-<section><div class="card"><h2>Le parvis</h2><p>La caméra descend au niveau des toits.</p></div></section>
-<section><div class="card"><h2>Vue d'ensemble</h2><p>49 dalles (~700 m) chargées du centre vers l'extérieur, en LOD.</p></div></section></main>
-<div class="attr">Photomaillage 3D 2022 © Ville et Eurométropole de Strasbourg — Licence ouverte · cofinancé FEDER / DataGrandEst</div>
-<script src="day.js"></script></body></html>
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Strass Go — Toute votre ville, en direct</title>
+<meta name="description" content="Bus et trams CTS géolocalisés, 1 154 caméras live, péages et parkings en direct : tout Strasbourg dans une seule app.">
+<meta name="theme-color" content="#0b0d12">
+<link rel="preload" as="image" type="image/avif" href="f/p/hd/i000.avif" media="(max-aspect-ratio: 4/5)" fetchpriority="high">
+<link rel="preload" as="image" type="image/avif" href="f/l/hd/i000.avif" media="(min-aspect-ratio: 4/5)" fetchpriority="high">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700;800;900&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--red:#e3192f;--red2:#ff3a4f;--ink:#0b0d12;--line:rgba(255,255,255,.12);color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth}
+html,body{margin:0;background:var(--ink);color:#fff;font:16px/1.55 Inter,system-ui,-apple-system,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+h1,h2,h3{font-family:Archivo,Inter,sans-serif;letter-spacing:-.025em;margin:0}
+b,strong{font-weight:700}
+
+/* ---------- fond : le vol, image par image ---------- */
+#sky{position:fixed;inset:0;z-index:0;background:#9fb4c8 var(--blur) center/cover no-repeat}
+#fly{position:absolute;inset:0;width:100%;height:100%;display:block;transition:filter .2s linear}
+#veil{position:fixed;inset:0;z-index:1;pointer-events:none;
+  background:linear-gradient(180deg,rgba(6,8,12,.55) 0,rgba(6,8,12,0) 22%,rgba(6,8,12,0) 46%,rgba(6,8,12,.72) 78%,rgba(6,8,12,.88) 100%)}
+#dim{position:fixed;inset:0;z-index:1;pointer-events:none;background:rgba(8,10,15,.0)}
+
+/* ---------- barre ---------- */
+header{position:fixed;left:10px;right:10px;top:max(10px,env(safe-area-inset-top));z-index:10;display:flex;align-items:center;gap:8px;
+  padding:8px 8px 8px 14px;border-radius:22px;background:linear-gradient(180deg,rgba(14,17,26,.55),rgba(14,17,26,.25));border:1px solid var(--line);
+  -webkit-backdrop-filter:saturate(1.4) blur(14px);backdrop-filter:saturate(1.4) blur(14px)}
+.logo{display:flex;align-items:center;gap:9px;text-decoration:none;white-space:nowrap;font:800 20px/1 Archivo,sans-serif;letter-spacing:-.02em;margin-right:auto}
+.logo i{width:34px;height:34px;border-radius:10px;background:radial-gradient(circle at 30% 30%,#ff5a6a,#a3101f 70%);display:grid;place-items:center;box-shadow:0 0 0 1px rgba(255,255,255,.18) inset,0 6px 18px rgba(227,25,47,.45)}
+.logo i svg{width:18px;height:18px}
+.logo em{font-style:normal;color:var(--red2)}
+.pill-btn{font:600 14px Inter,sans-serif;color:#fff;text-decoration:none;padding:10px 13px;white-space:nowrap;min-height:44px;display:inline-flex;align-items:center;border-radius:999px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.22)}
+.menu{width:44px;height:44px;border-radius:14px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.08);display:grid;place-items:center;color:#fff;cursor:pointer}
+#prog{position:fixed;left:0;top:0;height:2px;z-index:11;width:100%;transform-origin:0 50%;transform:scaleX(0);background:linear-gradient(90deg,#ff8a3d,var(--red))}
+
+/* ---------- chapitres posés sur le vol (pas de cartes) ---------- */
+#flight{position:relative;z-index:2;height:520vh}
+.ch{position:fixed;left:0;right:0;bottom:0;z-index:3;padding:0 22px calc(34px + env(safe-area-inset-bottom));text-align:center;opacity:0;visibility:hidden;will-change:opacity,transform;pointer-events:none}
+.ch.on{visibility:visible;pointer-events:auto}
+.ch>*{max-width:640px;margin-left:auto;margin-right:auto}
+.tag{display:inline-flex;align-items:center;gap:8px;font:700 14px Inter,sans-serif;padding:7px 14px;border-radius:999px;background:rgba(10,12,18,.5);border:1px solid rgba(255,255,255,.2);color:#fff}
+.tag.red{color:var(--red2)}
+.tag .live{width:8px;height:8px;border-radius:50%;background:#2ee06f;box-shadow:0 0 0 4px rgba(46,224,111,.18);animation:pulse 1.8s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 8px rgba(46,224,111,0)}}
+.big{font-weight:900;font-size:clamp(42px,11.5vw,88px);line-height:.98;margin:16px 0 14px;text-shadow:0 2px 30px rgba(0,0,0,.45)}
+.big .u{position:relative;display:inline-block}
+.big .u::after{content:"";position:absolute;left:-2%;right:-2%;bottom:.05em;height:.22em;z-index:-1;border-radius:.1em;background:var(--red);transform-origin:0 50%;transform:scaleX(var(--uline,0));transition:transform .9s cubic-bezier(.2,.8,.2,1) .35s}
+.ch.on .big .u{--uline:1}
+.red{color:var(--red2)}
+.lead{font-size:clamp(17px,4.3vw,20px);line-height:1.5;color:rgba(255,255,255,.86);text-shadow:0 1px 12px rgba(0,0,0,.6);margin:0 auto 20px}
+.lead b{color:#fff}
+.ctas{display:grid;gap:12px;max-width:420px!important;margin-bottom:14px}
+.btn{display:flex;align-items:center;justify-content:center;gap:10px;min-height:56px;border-radius:16px;font:700 17px Inter,sans-serif;text-decoration:none;transition:transform .2s,box-shadow .2s}
+.btn:active{transform:scale(.98)}
+.btn.primary{color:#fff;background:linear-gradient(180deg,#f2263c,#c10f24);box-shadow:0 10px 30px rgba(227,25,47,.45),inset 0 1px 0 rgba(255,255,255,.25)}
+.btn.light{color:#111;background:#f4f5f7;box-shadow:0 8px 24px rgba(0,0,0,.3)}
+.btn.ghost{color:#fff;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.06)}
+.small{font-size:14px;color:rgba(255,255,255,.75)}
+.links{display:flex;justify-content:center;gap:10px 18px;flex-wrap:wrap;font-weight:600;font-size:15px;margin-top:10px}
+.links a{text-underline-offset:5px;text-decoration-color:rgba(255,255,255,.4)}
+.partners{display:flex;align-items:center;justify-content:center;gap:10px 20px;flex-wrap:wrap;margin-top:6px;font:700 15px Inter,sans-serif;color:rgba(255,255,255,.9)}
+.partners span{opacity:.7;font-weight:500}
+.partners .cts{font:900 22px Archivo,sans-serif;color:var(--red2);letter-spacing:-.04em}
+.partners .ems{padding:4px 10px;border-radius:8px;background:#9ac31c;color:#fff}
+.nums{display:grid;grid-template-columns:1fr 1fr;gap:22px 18px;text-align:left;max-width:560px!important}
+.num b{display:block;font:900 clamp(40px,11vw,64px)/1 Archivo,sans-serif;letter-spacing:-.03em;text-shadow:0 2px 24px rgba(0,0,0,.5)}
+.num span{display:block;font-weight:700;font-size:16px;margin-top:4px}
+.num small{display:block;color:rgba(255,255,255,.7);font-size:13px;line-height:1.4;margin-top:2px}
+.num i{display:block;height:3px;width:44px;border-radius:3px;margin-bottom:10px;background:var(--c)}
+.hint{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));z-index:4;transform:translateX(-50%);font:600 12px Inter,sans-serif;letter-spacing:.06em;text-transform:uppercase;opacity:.75;transition:opacity .5s;pointer-events:none}
+.hint i{display:block;width:2px;height:18px;margin:6px auto 0;background:#fff;border-radius:2px;animation:sc 1.6s infinite}
+@keyframes sc{0%{transform:scaleY(.2);transform-origin:top}50%{transform:scaleY(1);transform-origin:top}100%{transform:scaleY(.2);transform-origin:bottom}}
+body.moved .hint{opacity:0}
+.down{display:block;margin:4px auto 0;opacity:.8;animation:bob 1.8s ease-in-out infinite}@keyframes bob{50%{transform:translateY(6px)}}
+
+/* ---------- panneau final : la ville se floute, le contenu prend le relais ---------- */
+#panel{position:relative;z-index:5;margin:0 auto;max-width:980px;padding:0 14px 40px}
+.sheet{border-radius:30px;padding:34px 20px 28px;background:linear-gradient(180deg,rgba(16,18,26,.72),rgba(10,12,18,.9));border:1px solid var(--line);
+  box-shadow:0 30px 80px rgba(0,0,0,.5);-webkit-backdrop-filter:blur(26px) saturate(1.3);backdrop-filter:blur(26px) saturate(1.3)}
+section{padding:34px 0;border-top:1px solid rgba(255,255,255,.07)}
+section:first-child{border-top:0;padding-top:6px}
+.sh{text-align:center;margin-bottom:22px}
+.sh h2{font-weight:900;font-size:clamp(32px,8.4vw,56px);line-height:1.02;margin:14px 0 10px}
+.sh p{color:rgba(255,255,255,.72);font-weight:600;max-width:460px;margin:0 auto}
+.list{display:grid;gap:12px}
+.item{display:flex;gap:14px;padding:16px;border-radius:18px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08)}
+.item .ck{flex:none;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(180deg,#f2263c,#b80c20);box-shadow:0 4px 14px rgba(227,25,47,.45)}
+.item h3{font:700 18px/1.25 Inter,sans-serif;letter-spacing:0;margin:2px 0 4px}
+.item p{margin:0;color:rgba(255,255,255,.7);font-size:15px}
+.soon{display:grid;gap:14px}
+.soon .card{padding:22px;border-radius:22px;background:radial-gradient(120% 90% at 100% 0,var(--g),transparent 60%),rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.09)}
+.badge{display:inline-block;font:700 12px Inter,sans-serif;letter-spacing:.12em;padding:6px 12px;border-radius:999px;border:1px solid rgba(255,255,255,.2)}
+.soon h3{font:800 24px/1.15 Archivo,sans-serif;margin:16px 0 8px}
+.soon p{color:rgba(255,255,255,.72);margin:0 0 14px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.chips span{font-size:14px;padding:6px 12px;border-radius:999px;border:1px solid rgba(255,255,255,.16)}
+.more{font-weight:700;text-decoration:none}
+.steps{display:grid;gap:12px;counter-reset:s}
+.step{padding:18px;border-radius:18px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08)}
+.step::before{counter-increment:s;content:counter(s);display:grid;place-items:center;width:38px;height:38px;border-radius:12px;font:800 18px Archivo,sans-serif;background:linear-gradient(180deg,#f2263c,#b80c20);margin-bottom:12px}
+.step h3{font:700 19px Inter,sans-serif;letter-spacing:0;margin:0 0 4px}.step p{margin:0;color:rgba(255,255,255,.7)}
+.guides{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.guide{padding:18px 16px;border-radius:18px;text-decoration:none;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08)}
+.guide i{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:rgba(227,25,47,.16);color:var(--red2);margin-bottom:12px;font-style:normal}
+.guide h3{font:700 16px/1.25 Inter,sans-serif;letter-spacing:0;margin:0 0 4px}.guide p{margin:0;font-size:14px;color:rgba(255,255,255,.65)}
+.prices{display:grid;gap:14px}
+.price{padding:24px 20px;border-radius:24px;text-align:center;background:radial-gradient(100% 60% at 50% 0,rgba(214,170,80,.18),transparent 70%),rgba(255,255,255,.035);border:1px solid rgba(214,170,80,.28)}
+.price .amt{font:900 58px/1 Archivo,sans-serif;margin:14px 0 6px}.price .amt small{font-size:.45em}.price .amt em{font:600 18px Inter,sans-serif;font-style:normal;color:rgba(255,255,255,.6)}
+.price ul{list-style:none;padding:0;margin:16px auto 20px;display:grid;gap:10px;text-align:left;max-width:300px;font-weight:600}
+.price li::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--red2);margin-right:12px;vertical-align:2px}
+.promo{display:inline-block;padding:6px 14px;border-radius:999px;border:1px solid rgba(227,25,47,.6);background:rgba(227,25,47,.12);font-weight:700;font-size:15px}
+.promo s{opacity:.7}
+.gold{color:#f2c14e}
+.install{display:flex;align-items:center;gap:14px;padding:18px;border-radius:22px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.09)}
+.install div{flex:1}.install h3{font:800 18px Archivo,sans-serif;margin:0 0 2px}.install p{margin:0;font-size:14px;color:rgba(255,255,255,.7)}
+.install .btn{min-height:48px;padding:0 18px;flex:none}
+.final{text-align:center;padding:44px 10px}
+.final h2{font-weight:900;font-size:clamp(36px,9vw,60px);line-height:1.02;margin-bottom:24px}
+.final .btn{display:inline-flex;padding:0 30px}
+footer{text-align:center;padding:30px 6px 10px;color:rgba(255,255,255,.72);font-size:15px}
+footer h3{font:700 18px Inter,sans-serif;letter-spacing:0;color:#fff;margin-bottom:10px}
+footer nav{display:flex;flex-wrap:wrap;justify-content:center;gap:10px 18px;margin:18px 0;font-weight:600;color:#fff}
+footer .legal{font-size:13px;color:rgba(255,255,255,.55);line-height:1.6}
+.explore{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:6;font:700 14px Inter,sans-serif;color:#fff;text-decoration:none;padding:0 16px;min-height:44px;display:flex;align-items:center;gap:8px;border-radius:999px;background:rgba(10,12,18,.55);border:1px solid rgba(255,255,255,.22);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);transition:opacity .4s}
+body.inpanel .explore{opacity:0;pointer-events:none}
+@media (min-width:760px){
+  .ch{padding-bottom:60px}
+  .nums{grid-template-columns:repeat(4,1fr);max-width:860px!important}
+  .sheet{padding:50px 44px 36px}
+  .soon,.prices{grid-template-columns:1fr 1fr}
+  .steps{grid-template-columns:repeat(3,1fr)}
+  .guides{grid-template-columns:repeat(3,1fr)}
+  .list{grid-template-columns:1fr 1fr}
+}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.tag .live,.hint i{animation:none}.big .u::after{transition:none}}
+</style>
+</head>
+<body>
+<div id="sky" style="--blur:url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAwABsDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDp/wC1Tn7lL/ao9CKwBJuQuHb15HH50CUqvBYYHTpU8zHyo6D+0z2App1XBwR+lYZMmN24dup6VMisyA7Sffd/9ajnYnFEHltKxXcyovQj5c49vTmlUrG2wBixGMgnp/nFIsaHMxZ85IIByO1KFjBWUZd0JOSOQaNEUkIxVbld6sEkVm46gjnj9eKsZgHBeRfbFVLmRFMTfMXVgQXPBz1H8qtls8sBn2H/ANehguxQiuUaUMjllj5JD8EdOcVNFdJkIoBYn73PGefxqgksNuAlv5RWThuwBz1OeadJIZJS1s25T/y0Xrx2Ap2YuZDrx0e8ijAZNo3MiscD61YN3sJVkfIPbDD86rW8KZVijZGWVs8t74Pp71DcSpHOyPaNIR/EB1o8kHmz/9k=)"><canvas id="fly" aria-hidden="true"></canvas></div>
+<div id="veil"></div><div id="dim"></div>
+<i id="prog"></i>
+<header>
+  <a class="logo" href="#top" aria-label="Strass Go, accueil"><i><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"><path d="M3 11.5 21 3l-8.5 18-2.2-7.3z"/></svg></i><span>Strass <em>Go</em></span></a>
+  <a class="pill-btn" href="https://strassgo.fr/" target="_blank" rel="noopener">Se connecter</a>
+  <a class="menu" href="#panel" aria-label="Tout voir"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></a>
+</header>
+
+<main id="top">
+<div id="flight">
+  <!-- 1 -->
+  <div class="ch" data-a="0" data-b=".17">
+    <span class="tag"><i class="live"></i>N°1 à Strasbourg · en temps réel</span>
+    <h1 class="big">Toute votre ville, <span class="u">en direct.</span></h1>
+    <p class="lead">Les <b>bus &amp; trams CTS géolocalisés au mètre près</b>, <b>1 154 caméras live</b>, les <b>péages</b> et les <b>places de parking en direct</b> : tout Strasbourg dans une seule app.</p>
+    <div class="ctas">
+      <a class="btn primary" href="https://strassgo.fr/" target="_blank" rel="noopener">Commencer gratuitement <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+    </div>
+    <p class="small">100 % gratuit · sans carte bancaire</p>
+    <svg class="down" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+  </div>
+  <!-- 2 -->
+  <div class="ch" data-a=".22" data-b=".4">
+    <span class="tag red">Strasbourg</span>
+    <h2 class="big">Votre ville, <span class="red">en mouvement</span></h2>
+    <p class="lead">Du tram de la place Kléber au bus de la Neustadt : Strass Go suit tout ce qui roule dans l'Eurométropole.</p>
+    <div class="partners"><span>Données officielles de</span><b class="cts">CTS</b><b class="ems">Strasbourg.eu</b><b>Alpha<span class="red" style="opacity:1;font-weight:700">Korner</span></b></div>
+  </div>
+  <!-- 3 -->
+  <div class="ch" data-a=".45" data-b=".64">
+    <span class="tag red"><i class="live" style="background:var(--red2);box-shadow:none"></i>En chiffres · en direct</span>
+    <h2 class="big" style="font-size:clamp(34px,9vw,64px)">Strass Go, <span class="red">en chiffres</span></h2>
+    <div class="nums">
+      <div class="num" style="--c:#ff3a4f"><i></i><b data-n="1154">1 154</b><span>caméras en direct</span><small>Péages A4 et A35, entrées de ville, cathédrale, cols vosgiens.</small></div>
+      <div class="num" style="--c:#4d7bff"><i></i><b data-n="35">35</b><span>parkings</span><small>Places libres, mises à jour toutes les 5 minutes.</small></div>
+      <div class="num" style="--c:#2ee06f"><i></i><b data-n="1300" data-s="+">1 300+</b><span>arrêts</span><small>Prochains passages en temps réel à chaque quai.</small></div>
+      <div class="num" style="--c:#f2c14e"><i></i><b data-n="55">55</b><span>services en direct</span><small>Trafic, météo, qualité de l'air, Vélhop, carburants.</small></div>
+    </div>
+  </div>
+  <!-- 4 -->
+  <div class="ch" data-a=".69" data-b=".9">
+    <span class="tag red">Notre promesse</span>
+    <h2 class="big">Toute la mobilité de Strasbourg, <span class="red">en temps réel.</span></h2>
+    <p class="lead">Développée à partir des <b>données officielles de l'Eurométropole de Strasbourg et de la CTS</b>, dans le cadre d'un contrat d'accès aux données.</p>
+  </div>
+</div>
+
+<div id="panel"><div class="sheet">
+  <section>
+    <div class="sh"><span class="tag red">Tout au même endroit</span><h2>Tout ce que fait <span class="red">Strass Go</span></h2></div>
+    <div class="list">
+      <div class="item"><i class="ck">✓</i><div><h3>Prochains passages</h3><p>Temps réel SIRI à n'importe lequel des 1 300+ arrêts : Homme de Fer, Gare, Étoile, Esplanade…</p></div></div>
+      <div class="item"><i class="ck">✓</i><div><h3>Suivi sur la carte</h3><p>Suivez votre bus avancer sur la vraie route et repérez les arrêts les plus proches de vous.</p></div></div>
+      <div class="item"><i class="ck">✓</i><div><h3>Favoris &amp; alertes</h3><p>Soyez prévenu quand votre bus approche, même app fermée. Favoris illimités en Premium.</p></div></div>
+      <div class="item"><i class="ck">✓</i><div><h3>Parkings en temps réel</h3><p>Places libres dans les parkings et parkings-relais de l'Eurométropole.</p></div></div>
+      <div class="item"><i class="ck">✓</i><div><h3>Péages, GPS &amp; carburants</h3><p>Caméras sur la route, GPS avec feux, prix des carburants dans le Bas-Rhin et le Haut-Rhin.</p></div></div>
+      <div class="item"><i class="ck">✓</i><div><h3>Le réseau, en direct</h3><p>Trams et bus suivis à la seconde, calés sur la route, sur une seule carte.</p></div></div>
+    </div>
+  </section>
+  <section>
+    <div class="sh"><span class="tag red"><i class="live"></i>Bientôt dans Strass Go</span><h2>Plus qu'une app de transport, <span class="red">votre Strasbourg</span></h2><p>Deux nouveautés arrivent. Activez les notifications pour être prévenu dès leur sortie.</p></div>
+    <div class="soon">
+      <div class="card" style="--g:rgba(227,25,47,.28)"><span class="badge">BIENTÔT</span><h3>Les bons plans de Strasbourg</h3><p>Un vrai espace promo avec les commerçants partenaires : des réductions toute l'année, jusqu'à <b>-70 %</b>, et les nouvelles promos en notification.</p><div class="chips"><span>Boutiques partenaires</span><span>Toute l'année</span><span>Jusqu'à -70 %</span></div><a class="more" href="https://strassgo.fr/" target="_blank" rel="noopener">Vous êtes commerçant ? Devenez partenaire →</a></div>
+      <div class="card" style="--g:rgba(70,110,255,.26)"><span class="badge">BIENTÔT</span><h3>Les actus de Strasbourg en direct</h3><p>Infos trafic CTS, perturbations et actualités des médias locaux d'Alsace, directement dans vos notifications.</p><div class="chips"><span>Info trafic CTS</span><span>Actus locales</span><span>Notifications au choix</span></div><a class="more" href="https://strassgo.fr/" target="_blank" rel="noopener">Découvrir l'app →</a></div>
+    </div>
+  </section>
+  <section>
+    <div class="sh"><span class="tag red">Sous le capot</span><h2>Comment <span class="red">ça marche</span></h2></div>
+    <div class="steps">
+      <div class="step"><h3>Les données officielles arrivent</h3><p>CTS (SIRI), Eurométropole, caméras, prix des carburants, en continu.</p></div>
+      <div class="step"><h3>Strass Go les fusionne</h3><p>Tout est calé sur la vraie route et regroupé sur une seule carte.</p></div>
+      <div class="step"><h3>Vous recevez l'info au bon moment</h3><p>Carte live, prochains passages, alertes « votre bus arrive ».</p></div>
+    </div>
+  </section>
+  <section>
+    <div class="sh"><span class="tag red">Guides</span><h2>Nos guides, <span class="red">expliqués</span></h2><p>Horaires, temps d'attente, arrêts, parkings : toutes les réponses pour vous déplacer à Strasbourg.</p></div>
+    <div class="guides">
+      <a class="guide" href="https://strassgo.fr/" target="_blank" rel="noopener"><i>T</i><h3>Tram à Strasbourg</h3><p>Lignes A à F, horaires, temps d'attente</p></a>
+      <a class="guide" href="https://strassgo.fr/" target="_blank" rel="noopener"><i>B</i><h3>Bus à Strasbourg</h3><p>Toutes les lignes CTS en direct</p></a>
+      <a class="guide" href="https://strassgo.fr/" target="_blank" rel="noopener"><i>●</i><h3>Arrêts &amp; passages</h3><p>573 arrêts, premiers et derniers passages</p></a>
+      <a class="guide" href="https://strassgo.fr/" target="_blank" rel="noopener"><i>P</i><h3>Parking Strasbourg</h3><p>Places libres en temps réel</p></a>
+      <a class="guide" href="https://strassgo.fr/" target="_blank" rel="noopener"><i>P+R</i><h3>Parkings-relais P+R</h3><p>Se garer et finir en tram</p></a>
+      <a class="guide" href="https://strassgo.fr/" target="_blank" rel="noopener"><i>i</i><h3>Infos pratiques</h3><p>Tout pour se déplacer à Strasbourg</p></a>
+    </div>
+  </section>
+  <section>
+    <div class="sh"><span class="tag gold">Strass Go est 100 % gratuit</span><h2>Gratuit, avec des options <span class="gold">Premium</span></h2></div>
+    <div class="prices">
+      <div class="price"><span class="badge">GRATUIT</span><div class="amt">0<small>€</small></div><p class="small">Pour toujours · sans compte requis</p><ul><li>Prochains passages en direct</li><li>Carte EN DIRECT trams &amp; bus</li><li>Favoris basiques</li><li>Services &amp; dashboard</li></ul><a class="btn ghost" href="https://strassgo.fr/" target="_blank" rel="noopener">Commencer gratuitement →</a></div>
+      <div class="price"><span class="badge gold">PREMIUM</span><div class="amt">6,90<small>€</small> <em>/ mois</em></div><span class="promo">Lancement -57 % <s>15,90 €</s></span><ul><li>1 154 caméras en direct</li><li>Alertes &amp; notifs illimitées</li><li>Favoris illimités + hors-ligne</li><li>Sans pub · soutien créateur</li></ul><a class="btn primary" href="https://strassgo.fr/" target="_blank" rel="noopener">Créer mon compte gratuit →</a><p class="small" style="margin:12px 0 0">Revolut sécurisé · 30 j · sans engagement</p></div>
+    </div>
+  </section>
+  <section>
+    <div class="install"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v12m-5-5 5 5 5-5M5 20h14"/></svg><div><h3>Installez Strass Go</h3><p>Ajoutez l'app à votre écran d'accueil : plein écran, plus rapide, et fonctionne même hors-ligne.</p></div><a class="btn primary" href="https://strassgo.fr/" target="_blank" rel="noopener">Installer</a></div>
+  </section>
+  <section class="final">
+    <h2>Prêt à voir Strasbourg <span class="red">en direct ?</span></h2>
+    <a class="btn primary" href="https://strassgo.fr/" target="_blank" rel="noopener">Entrer dans l'app →</a>
+    <p style="margin-top:18px"><a href="mailto:contact@strassgo.fr">Une question ? Écrivez-nous</a></p>
+  </section>
+  <footer>
+    <h3>Toute la mobilité de Strasbourg, en temps réel</h3>
+    <nav><a href="https://strassgo.fr/" target="_blank" rel="noopener">La solution</a><a href="https://strassgo.fr/" target="_blank" rel="noopener">Tarifs</a><a href="https://strassgo.fr/" target="_blank" rel="noopener">FAQ</a><a href="https://strassgo.fr/" target="_blank" rel="noopener">Contact</a><a href="https://strassgo.fr/" target="_blank" rel="noopener">CGU &amp; Légal</a></nav>
+    <p class="legal">Conçue à Strasbourg par <b>Brice Jacotet</b> · Alpha OS · Groupe Alpha Nex · Alpha Korner.<br>
+    Vue 3D : Photomaillage 3D 2022 © Ville et Eurométropole de Strasbourg, données produites avec le soutien du FEDER et de DataGrandEst, Licence ouverte. Bâtiments et sol au loin © contributeurs OpenStreetMap (ODbL).</p>
+  </footer>
+</div></div>
+</main>
+<script src="fly.js"></script>
+</body>
+</html>
