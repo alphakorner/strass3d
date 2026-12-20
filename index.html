@@ -1,0 +1,14 @@
+<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Strass Go — Mode jour 3D</title><meta name="claude:search" content="Strass Go mode jour photomaillage 3D Strasbourg cathédrale">
+<style>html,body{margin:0;background:#e9eef2;color:#fff;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+main{position:relative;z-index:1}section{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:0 20px}
+.card{max-width:440px;background:linear-gradient(160deg,rgba(8,9,14,.34),rgba(8,9,14,.16));backdrop-filter:blur(6px) saturate(1.4);-webkit-backdrop-filter:blur(6px) saturate(1.4);border:1px solid rgba(255,255,255,.14);border-radius:22px;padding:22px 24px;box-shadow:0 10px 30px rgba(0,0,0,.25);text-shadow:0 1px 2px rgba(0,0,0,.8)}
+h1{font-size:34px;margin:0 0 8px;letter-spacing:-.02em}h2{margin:0 0 6px;font-size:24px}p{margin:0;line-height:1.5;opacity:.95}
+#pb{position:fixed;left:0;right:0;top:0;height:3px;z-index:3;background:rgba(255,255,255,.18);transition:opacity .8s .4s}#pb.ok{opacity:0}#bar{display:block;height:100%;background:linear-gradient(90deg,#ffb347,#ff5f6d);transform:scaleX(0);transform-origin:0 50%;transition:transform .35s ease}html,body{background:#eef1ef}
+.attr{position:fixed;right:10px;bottom:8px;z-index:2;font-size:10.5px;opacity:.85;text-shadow:0 1px 2px #000}</style></head><body>
+<canvas id="c"></canvas><div id="pb"><i id="bar"></i></div>
+<main><section><div class="card"><h1>Strass Go</h1><p>Strasbourg en 3D réelle, de jour. Défilez pour survoler la Grande Île.</p></div></section>
+<section><div class="card"><h2>La cathédrale</h2><p>Photomaillage aérien 2022, texturé, au centimètre près.</p></div></section>
+<section><div class="card"><h2>Le parvis</h2><p>La caméra descend au niveau des toits.</p></div></section>
+<section><div class="card"><h2>Vue d'ensemble</h2><p>49 dalles (~700 m) chargées du centre vers l'extérieur, en LOD.</p></div></section></main>
+<div class="attr">Photomaillage 3D 2022 © Ville et Eurométropole de Strasbourg — Licence ouverte · cofinancé FEDER / DataGrandEst</div>
+<script src="day.js"></script></body></html>
