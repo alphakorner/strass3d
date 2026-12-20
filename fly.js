@@ -1,6 +1,6 @@
 // Strass Go — vol pré-calculé au-dessus de Strasbourg.
 // Chaque image a été calculée à l'avance à partir du photomaillage 3D complet (textures HD, cathédrale en 4K) :
-// le navigateur n'a plus qu'à afficher des images. Basse définition d'abord, haute définition ensuite.
+// le navigateur n'a plus qu'à afficher des images. Trois niveaux : BD 400 px, 720 px, HD 1080 px.
 (() => {
   const NI = 48, NS = 144, INTRO_MS = 3200;
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -50,52 +50,73 @@
       load(...j).finally(() => { active--; pump(); });
     }
   }
-  // ordre : ouverture en BD, tout le vol en BD, puis la HD autour de la position courante
+  // ordre de chargement : on vise la netteté là où l'on regarde, tout de suite.
+  // ouverture BD (1 Mo) → défilement 720 px autour de la position → BD du reste du vol (filet de sécurité)
+  // → HD autour de la position → 720 px du reste → HD du reste.
   function plan() {
     const o = O, q = [];
-    const cur = Math.floor((pos * (NS - 1)) / G);
+    const cur = Math.min(SGN - 1, Math.floor((pos * (NS - 1)) / G));
     const near = [...Array(SGN).keys()].sort((a, b) => Math.abs(a - cur) - Math.abs(b - cur));
+    const dist = (g) => Math.abs(g - cur);
+    const fast = (navigator.connection && navigator.connection.downlink >= 20) || false;
     if (!introDone) for (let g = 0; g < NG; g++) q.push([o, "lo", "i", g]);
+    for (const g of near) if (dist(g) <= 1) q.push([o, "md", "s", g]);
+    for (const g of near) if (dist(g) <= 2) q.push([o, "lo", "s", g]);
+    // l'ouverture dure 3 s : sa HD n'est utile que sur une connexion rapide
+    if (!introDone && fast) for (let g = 0; g < NG; g++) q.push([o, "hd", "i", g]);
+    for (const g of near) if (dist(g) <= 3) q.push([o, "md", "s", g]);
+    for (const g of near) if (dist(g) <= 0) q.push([o, "hd", "s", g]);
+    for (const g of near) q.push([o, "md", "s", g]);
     for (const g of near) q.push([o, "lo", "s", g]);
-    if (!introDone) for (let g = 0; g < NG; g++) q.push([o, "hd", "i", g]);
     for (const g of near) q.push([o, "hd", "s", g]);
     queue = q.filter(([o2, t, k, g]) => !fetched.has(`${o2}/${t}/${k}${String(g).padStart(2, "0")}`));
     pump();
   }
-  // décode autour de la position, libère le reste
-  const RH = 5, RL = 16;
+  // décode autour de la position (HD au plus près, 720 px autour, BD plus loin), libère le reste
+  const TIERS = ["hd", "md", "lo"], RAD = { hd: 4, md: 10, lo: 16 }, RANK = { hd: 0, md: 1, lo: 2 };
   function centre() { return introDone ? ["s", Math.round(pos * (NS - 1)), NS] : ["i", Math.round(introU * (NI - 1)), NI]; }
   function upkeep() {
     const o = O, [kind, c, n] = centre(), B = blobs[o], M = bm[o];
+    // meilleur niveau déjà décodé par image
+    const top = new Map();
+    for (const k of M.keys()) { const [t, f] = k.split("/"); const r = RANK[t]; if (!top.has(f) || r < top.get(f)) top.set(f, r); }
     for (const [k, img] of M) {
       const [t, f] = k.split("/"), kk = f[0], i = +f.slice(1);
-      const keep = img.keep || (kk === kind ? Math.abs(i - c) <= (t === "hd" ? RH + 2 : RL + 4) : kk === "s" && i < 4);
+      let keep = img.keep || (kk === kind ? Math.abs(i - c) <= RAD[t] + 2 : kk === "s" && i < 4 && t !== "hd");
+      if (keep && !img.keep && top.get(f) < RANK[t]) keep = false; // une meilleure version est prête
       if (!keep) { img.close && img.close(); M.delete(k); }
     }
     const want = [];
-    for (let d = 0; d <= RL; d++) for (const i of d ? [c + d, c - d] : [c]) {
+    for (let d = 0; d <= RAD.lo; d++) for (const i of d ? [c + d, c - d] : [c]) {
       if (i < 0 || i >= n) continue;
-      const h = `hd/${name(kind, i)}`, l = `lo/${name(kind, i)}`;
-      if (d <= RH && B.has(h)) { if (!M.has(h)) want.push(h); }
-      else if (!M.has(h) && B.has(l) && !M.has(l)) want.push(l);
+      const f = name(kind, i);
+      // le meilleur niveau disponible pour cette distance
+      const t = TIERS.find((t) => d <= RAD[t] && B.has(`${t}/${f}`));
+      if (!t) continue;
+      const have = top.has(f) ? top.get(f) : 9;
+      if (RANK[t] < have) want.push(`${t}/${f}`);
     }
-    if (!introDone) for (let i = 0; i < 3; i++) { const l = `lo/${name("s", i)}`; if (B.has(l) && !M.has(l)) want.push(l); }
+    if (!introDone) for (let i = 0; i < 3; i++) { const k = `lo/${name("s", i)}`; if (B.has(k) && !M.has(k) && !M.has(`md/${name("s", i)}`)) want.push(k); }
     for (const k of want) {
-      if (decoding.size >= 3) break;
+      if (decoding.size >= 4) break;
       if (decoding.has(o + k)) continue;
       decoding.add(o + k);
-      createImageBitmap(B.get(k)).then((img) => { bm[o].set(k, img); const lo = "lo/" + k.slice(3); if (k[0] === "h" && bm[o].has(lo)) { bm[o].get(lo).close?.(); bm[o].delete(lo); } }, () => {})
+      createImageBitmap(B.get(k)).then((img) => { img.t = k.slice(0, 2); bm[o].set(k, img); }, () => {})
         .finally(() => { decoding.delete(o + k); upkeep(); });
     }
   }
-  // meilleure image décodée pour (kind, i), en cherchant au plus près
+  // meilleure image décodée pour (kind, i) : une image nette à ±2 vaut mieux qu'une image floue exacte
+  function sharp(kind, j) { const c = bm[O]; return c.get(`hd/${name(kind, j)}`) || c.get(`md/${name(kind, j)}`); }
   function best(kind, i, n) {
     const c = bm[O];
+    for (let d = 0; d <= 2; d++) for (const j of d ? [i - d, i + d] : [i]) {
+      if (j < 0 || j >= n) continue;
+      const s = sharp(kind, j); if (s) return s;
+    }
     for (let d = 0; d < n; d++) {
       for (const j of d ? [i - d, i + d] : [i]) {
         if (j < 0 || j >= n) continue;
-        const h = c.get(`hd/${name(kind, j)}`); if (h) return h;
-        const l = c.get(`lo/${name(kind, j)}`); if (l) return l;
+        const s = sharp(kind, j) || c.get(`lo/${name(kind, j)}`); if (s) return s;
       }
       if (d > 3 && kind === "i") return best("s", 0, NS);
     }
@@ -116,13 +137,11 @@
     const w = iw * s, h = ih * s;
     cx.globalAlpha = alpha; cx.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
   }
+  // une seule image à la fois, jamais deux superposées (sinon effet de flou / image fantôme)
   function draw(kind, f, n, zoom) {
-    const a = Math.floor(f), b = Math.min(n - 1, a + 1), t = f - a;
-    const A = best(kind, a, n), B = t > 0.01 ? best(kind, b, n) : null;
+    const A = best(kind, Math.round(f), n);
     if (!A) return false;
-    cover(A, 1, zoom);
-    if (B && B !== A) cover(B, t, zoom);
-    cx.globalAlpha = 1; return true;
+    cover(A, 1, zoom); cx.globalAlpha = 1; cv.dataset.t = A.t || "hd"; return true;
   }
 
   // ---------- défilement ----------
@@ -193,6 +212,11 @@
   }
   resize(); plan();
   // la HD suit la position : on replanifie quand on s'arrête de défiler
-  let to; addEventListener("scroll", () => { clearTimeout(to); to = setTimeout(plan, 120); }, { passive: true });
+  // la qualité suit la position : on replanifie pendant le défilement (au plus 4 fois par seconde) et à l'arrêt
+  let to, lastPlan = 0;
+  addEventListener("scroll", () => {
+    const t = performance.now(); if (t - lastPlan > 250) { lastPlan = t; plan(); }
+    clearTimeout(to); to = setTimeout(plan, 120);
+  }, { passive: true });
   requestAnimationFrame(frame);
 })();
