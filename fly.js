@@ -1,126 +1,169 @@
-// Strass Go — vol pré-calculé au-dessus de Strasbourg.
-// Chaque image a été calculée à l'avance à partir du photomaillage 3D complet (textures HD, cathédrale en 4K) :
-// le navigateur n'a plus qu'à afficher des images. Trois niveaux : BD 400 px, 720 px, HD 1080 px.
+// Strass Go — vol pré-calculé au-dessus de Strasbourg (photomaillage 3D open data, 3 km × 3 km).
+// V5 : le vol est une vraie vidéo AV1 (1080 px portrait, 1440 px paysage, et 720 px), découpée en paquets de 16 images qui commencent
+// chacun par une image clé. Le navigateur décode uniquement les paquets proches de la position (WebCodecs),
+// ce qui donne 576 images nettes pour moins de poids que des photos séparées.
+// Navigateurs sans décodeur AV1 : repli automatique sur les images AVIF (1080 / 720 / 540 px).
 (() => {
-  const NI = 72, NS = 288, INTRO_MS = 3400;
+  const NI = 72, NS = 575, INTRO_MS = 3200;
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const cv = document.getElementById("fly"), cx = cv.getContext("2d", { alpha: false });
   const flight = document.getElementById("flight"), dim = document.getElementById("dim"), prog = document.getElementById("prog");
+  const sheet = document.querySelector("#panel .sheet");
   const chapters = [...document.querySelectorAll(".ch")].map((el) => ({ el, a: +el.dataset.a, b: +el.dataset.b, on: false, seen: false }));
+  const PK = window.PK || {};
 
-  // ---------- images ----------
   const orient = () => (innerWidth / innerHeight < 0.8 ? "p" : "l");
   let O = orient();
   const name = (kind, i) => `${kind}${String(i).padStart(3, "0")}`;
-  // Les images arrivent par paquets de 8 (fichiers .glb : en-tête JSON + bloc binaire SGPK).
-  // On garde les octets compressés de tout le vol (~50 Mo max), mais on ne décode que les images
-  // proches de la position courante : la mémoire reste basse, même sur téléphone.
-  const PK = window.PK || {};
-  const G = 8, NG = NI / G, SGN = NS / G;
-  const blobs = { p: new Map(), l: new Map() };  // "hd/s012" -> Blob AVIF
-  const bm = { p: new Map(), l: new Map() };     // "hd/s012" -> image décodée
-  const decoding = new Set(), fetched = new Set();
-  let queue = [], active = 0;
-  const MAX = 4;
-  // première image (720 px, ~90 Ko, préchargée par la page) : affichée tout de suite, seulement pour l'orientation courante
+  const g2 = (g) => String(g).padStart(2, "0");
+
+  // ---------- niveaux de qualité ----------
+  // v = vidéo 1440 px, vl = vidéo 720 px ; hd/md/lo = images AVIF (repli). Rang 0 = le plus net.
+  const RANK = { v: 0, hd: 1, vl: 2, md: 3, lo: 4 };
+  const RAD = { v: 8, hd: 8, vl: 14, md: 18, lo: 30 };   // rayon gardé en mémoire autour de la position (en images de vol)
+  const SHARP = ["v", "hd", "vl", "md"];
+  const VG = 16, AG = 8;                                 // images par paquet : vidéo / AVIF
+  // les images AVIF du défilement n'existent qu'une sur deux (288) : image AVIF i = image de vol 2i
+  const avifIdx = (kind, i) => (kind === "s" ? i * 2 : i);
+
+  let video = false;                                     // décidé au démarrage
+  const CODEC = { v: { p: [1080, 1920], l: [2560, 1440] }, vl: { p: [720, 1280], l: [1280, 720] } };
+  const vcfg = (t, o) => ({ codec: "av01.0.12M.08", codedWidth: CODEC[t][o][0], codedHeight: CODEC[t][o][1] });
+
+  const raw = { p: new Map(), l: new Map() };   // avif : "hd/s012" -> Blob ; vidéo : "v/s03" -> { base, chunks }
+  const bm = { p: new Map(), l: new Map() };    // "v/s012" -> image décodée prête à dessiner
+  const fetched = new Set(), busy = new Set();
+  let queue = [], active = 0, dirty = true;
+  const MAXNET = 4;
+
+  // première image (720 px, ~120 Ko, préchargée par la page) : affichée tout de suite
   const firstDone = new Set();
   function first(o) {
     if (firstDone.has(o)) return; firstDone.add(o);
     const img = new Image(); img.decoding = "async"; img.src = `f/${o}/first.avif`;
     img.decode().then(() => { if (!bm[o].has("md/i000")) { img.keep = true; img.t = "md"; bm[o].set("md/i000", img); dirty = true; } }, () => {});
   }
-  first(O);
+
+  // ---------- réseau ----------
   async function load(o, tier, kind, g) {
-    const key = `${o}/${tier}/${kind}${String(g).padStart(2, "0")}`;
+    const key = `${o}/${tier}/${kind}${g2(g)}`;
     if (fetched.has(key)) return; fetched.add(key);
     try {
       // artefact : paquets stockés comme ressources /_blob (.glb) ; site : fichiers pk/*.bin
       const r = await fetch(PK[key] ? `/_blob/${PK[key]}` : `pk/${key}.bin`); if (!r.ok) throw new Error(r.status);
-      const buf = await r.arrayBuffer(), v = new DataView(buf);
-      const bo = v.getUint32(0, true) === 0x46546c67 ? 20 + v.getUint32(12, true) + 8 : 0; // en-tête glb éventuel
-      const n = v.getUint32(bo + 4, true); let off = bo + 8 + n * 4;
-      for (let j = 0; j < n; j++) {
-        const len = v.getUint32(bo + 8 + j * 4, true);
-        blobs[o].set(`${tier}/${name(kind, g * G + j)}`, new Blob([new Uint8Array(buf, off, len)], { type: "image/avif" }));
-        off += len;
-      }
+      const buf = await r.arrayBuffer(), dv = new DataView(buf);
+      const bo = dv.getUint32(0, true) === 0x46546c67 ? 20 + dv.getUint32(12, true) + 8 : 0; // en-tête glb éventuel
+      const n = dv.getUint32(bo + 4, true); let off = bo + 8 + n * 4;
+      const parts = [];
+      for (let j = 0; j < n; j++) { const len = dv.getUint32(bo + 8 + j * 4, true); parts.push(new Uint8Array(buf, off, len)); off += len; }
+      if (tier === "v" || tier === "vl") raw[o].set(`${tier}/${kind}${g2(g)}`, { base: g * VG, chunks: parts });
+      else parts.forEach((p, j) => raw[o].set(`${tier}/${name(kind, avifIdx(kind, g * AG + j))}`, new Blob([p], { type: "image/avif" })));
       upkeep();
     } catch (e) { fetched.delete(key); console.warn("paquet", key, e); }
   }
   function pump() {
-    while (active < MAX && queue.length) {
-      const j = queue.shift(); active++;
-      load(...j).finally(() => { active--; pump(); });
-    }
+    while (active < MAXNET && queue.length) { const j = queue.shift(); active++; load(...j).finally(() => { active--; pump(); }); }
   }
-  // ordre de chargement : on vise la netteté là où l'on regarde, tout de suite.
-  // ouverture BD (1 Mo) → défilement 720 px autour de la position → BD du reste du vol (filet de sécurité)
-  // → HD autour de la position → 720 px du reste → HD du reste.
+  // ordre : la qualité arrive d'abord là où l'on regarde
   function plan() {
-    const o = O, q = [];
-    const cur = Math.min(SGN - 1, Math.floor((pos * (NS - 1)) / G));
-    const near = [...Array(SGN).keys()].sort((a, b) => Math.abs(a - cur) - Math.abs(b - cur));
-    const dist = (g) => Math.abs(g - cur);
-    const fast = (navigator.connection && navigator.connection.downlink >= 20) || false;
-    if (!introDone) for (let g = 0; g < NG; g++) q.push([o, "lo", "i", g]);
-    for (const g of near) if (dist(g) <= 1) q.push([o, "md", "s", g]);
-    for (const g of near) if (dist(g) <= 2) q.push([o, "lo", "s", g]);
-    // l'ouverture dure 3 s : sa HD n'est utile que sur une connexion rapide
-    if (!introDone && fast) for (let g = 0; g < NG; g++) q.push([o, "hd", "i", g]);
-    for (const g of near) if (dist(g) <= 3) q.push([o, "md", "s", g]);
-    for (const g of near) if (dist(g) <= 0) q.push([o, "hd", "s", g]);
-    for (const g of near) q.push([o, "md", "s", g]);
-    for (const g of near) q.push([o, "lo", "s", g]);
-    for (const g of near) q.push([o, "hd", "s", g]);
-    queue = q.filter(([o2, t, k, g]) => !fetched.has(`${o2}/${t}/${k}${String(g).padStart(2, "0")}`));
+    const o = O, q = [], intro = !introDone;
+    const G = video ? VG : AG, nS = video ? Math.ceil(NS / VG) : 288 / AG, nI = Math.ceil(NI / G);
+    const cur = Math.min(nS - 1, Math.floor((video ? pos * (NS - 1) : pos * 287) / G));
+    const near = [...Array(nS).keys()].sort((a, b) => Math.abs(a - cur) - Math.abs(b - cur));
+    const d = (g) => Math.abs(g - cur);
+    const fast = !!(navigator.connection && navigator.connection.downlink >= 15);
+    const [HI, MID] = video ? ["v", "vl"] : ["hd", "md"];
+    if (intro) for (let g = 0; g < nI; g++) q.push([o, video ? "vl" : "lo", "i", g]);
+    for (const g of near) if (d(g) <= 1) q.push([o, MID, "s", g]);
+    if (!video) for (const g of near) if (d(g) <= 2) q.push([o, "lo", "s", g]);
+    if (intro && fast) for (let g = 0; g < nI; g++) q.push([o, HI, "i", g]);
+    for (const g of near) if (d(g) <= 0) q.push([o, HI, "s", g]);
+    for (const g of near) if (d(g) <= 3) q.push([o, MID, "s", g]);
+    for (const g of near) if (d(g) <= 2) q.push([o, HI, "s", g]);
+    for (const g of near) q.push([o, MID, "s", g]);
+    if (!video) for (const g of near) q.push([o, "lo", "s", g]);
+    for (const g of near) q.push([o, HI, "s", g]);
+    queue = q.filter(([o2, t, k, g]) => !fetched.has(`${o2}/${t}/${k}${g2(g)}`));
     pump();
   }
-  // décode autour de la position (HD au plus près, 720 px autour, BD plus loin), libère le reste
-  const TIERS = ["hd", "md", "lo"], RAD = { hd: 4, md: 10, lo: 16 }, RANK = { hd: 0, md: 1, lo: 2 };
+
+  // ---------- décodage autour de la position ----------
   function centre() { return introDone ? ["s", Math.round(pos * (NS - 1)), NS] : ["i", Math.round(introU * (NI - 1)), NI]; }
+  function topRank(M, f) { let r = 9; for (const t in RANK) if (M.has(`${t}/${f}`)) r = Math.min(r, RANK[t]); return r; }
   function upkeep() {
-    const o = O, [kind, c, n] = centre(), B = blobs[o], M = bm[o];
-    // meilleur niveau déjà décodé par image
-    const top = new Map();
-    for (const k of M.keys()) { const [t, f] = k.split("/"); const r = RANK[t]; if (!top.has(f) || r < top.get(f)) top.set(f, r); }
+    const o = O, [kind, c, n] = centre(), R = raw[o], M = bm[o];
+    // libère ce qui est loin, ou ce qui existe déjà en mieux
     for (const [k, img] of M) {
+      if (img.keep) continue;
       const [t, f] = k.split("/"), kk = f[0], i = +f.slice(1);
-      let keep = img.keep || (kk === kind ? Math.abs(i - c) <= RAD[t] + 2 : kk === "s" && i < 4 && t !== "hd");
-      if (keep && !img.keep && top.get(f) < RANK[t]) keep = false; // une meilleure version est prête
+      let keep = kk === kind ? Math.abs(i - c) <= RAD[t] + 3 : kk === "s" && i < 6 && t !== "v";
+      if (keep && topRank(M, f) < RANK[t]) keep = false;
       if (!keep) { img.close && img.close(); M.delete(k); }
     }
-    const want = [];
-    for (let d = 0; d <= RAD.lo; d++) for (const i of d ? [c + d, c - d] : [c]) {
-      if (i < 0 || i >= n) continue;
-      const f = name(kind, i);
-      // le meilleur niveau disponible pour cette distance
-      const t = TIERS.find((t) => d <= RAD[t] && B.has(`${t}/${f}`));
-      if (!t) continue;
-      const have = top.has(f) ? top.get(f) : 9;
-      if (RANK[t] < have) want.push(`${t}/${f}`);
-    }
-    if (!introDone) for (let i = 0; i < 3; i++) { const k = `lo/${name("s", i)}`; if (B.has(k) && !M.has(k) && !M.has(`md/${name("s", i)}`)) want.push(k); }
-    for (const k of want) {
-      if (decoding.size >= 4) break;
-      if (decoding.has(o + k)) continue;
-      decoding.add(o + k);
-      createImageBitmap(B.get(k)).then((img) => { img.t = k.slice(0, 2); bm[o].set(k, img); }, () => {})
-        .finally(() => { decoding.delete(o + k); upkeep(); });
+    if (video) {
+      // paquets vidéo à décoder : celui de la position, puis les voisins (net d'abord)
+      for (const t of ["v", "vl"]) {
+        const lo = Math.max(0, c - RAD[t]), hi = Math.min(n - 1, c + RAD[t]);
+        const gs = []; for (let g = Math.floor(lo / VG); g <= Math.floor(hi / VG); g++) gs.push(g);
+        gs.sort((a, b) => Math.abs(a * VG + VG / 2 - c) - Math.abs(b * VG + VG / 2 - c));
+        for (const g of gs) {
+          if (busy.size >= 2) return;
+          const key = `${t}/${kind}${g2(g)}`, pk = R.get(key);
+          if (!pk || busy.has(o + key)) continue;
+          let need = false;
+          for (let i = Math.max(lo, g * VG); i <= Math.min(hi, g * VG + VG - 1) && !need; i++) if (topRank(M, name(kind, i)) > RANK[t]) need = true;
+          if (need) decodePack(o, t, kind, g, pk);
+        }
+      }
+    } else {
+      const want = [];
+      for (let dd = 0; dd <= RAD.lo; dd++) for (const i of dd ? [c + dd, c - dd] : [c]) {
+        if (i < 0 || i >= n) continue;
+        const f = name(kind, i), t = ["hd", "md", "lo"].find((t) => dd <= RAD[t] && R.has(`${t}/${f}`));
+        if (t && RANK[t] < topRank(M, f)) want.push(`${t}/${f}`);
+      }
+      for (const k of want) {
+        if (busy.size >= 4) break;
+        if (busy.has(o + k)) continue;
+        busy.add(o + k);
+        createImageBitmap(R.get(k)).then((img) => { img.t = k.slice(0, 2); M.set(k, img); dirty = true; }, () => {})
+          .finally(() => { busy.delete(o + k); upkeep(); });
+      }
     }
   }
-  // meilleure image décodée pour (kind, i) : une image nette à ±2 vaut mieux qu'une image floue exacte
-  function sharp(kind, j) { const c = bm[O]; return c.get(`hd/${name(kind, j)}`) || c.get(`md/${name(kind, j)}`); }
+  // décode un paquet de 16 images ; ne garde que celles proches de la position, recadrées à la taille de l'écran
+  function decodePack(o, t, kind, g, pk) {
+    const id = o + `${t}/${kind}${g2(g)}`; busy.add(id);
+    const M = bm[o], jobs = [];
+    const done = () => { busy.delete(id); dirty = true; upkeep(); };
+    let dec;
+    try {
+      dec = new VideoDecoder({
+        output: (fr) => {
+          const i = pk.base + fr.timestamp, k = `${t}/${name(kind, i)}`, [k2, c] = centre();
+          if (k2 !== kind || Math.abs(i - c) > RAD[t] + 2 || topRank(M, name(kind, i)) <= RANK[t]) { fr.close(); return; }
+          let opt;
+          if (t === "v") {
+            // recadrage « cover » à la taille réelle du canevas : net au pixel près, mémoire minimale
+            const vw = fr.displayWidth, vh = fr.displayHeight, s = Math.max(W / vw, H / vh), sw = W / s, sh = H / s;
+            opt = [Math.round((vw - sw) / 2), Math.round((vh - sh) / 2), Math.round(sw), Math.round(sh), { resizeWidth: W, resizeHeight: H, resizeQuality: "high" }];
+          }
+          jobs.push((opt ? createImageBitmap(fr, ...opt) : createImageBitmap(fr)).then((img) => { img.t = t; M.set(k, img); dirty = true; }, () => {}).finally(() => fr.close()));
+        },
+        error: (e) => console.warn("décodage", id, e),
+      });
+      dec.configure(vcfg(t, o));
+      pk.chunks.forEach((data, j) => dec.decode(new EncodedVideoChunk({ type: j === 0 ? "key" : "delta", timestamp: j, data })));
+      dec.flush().then(() => Promise.all(jobs)).catch(() => {}).finally(() => { try { dec.close(); } catch (e) {} done(); });
+    } catch (e) { console.warn(e); done(); }
+  }
+  // meilleure image décodée : une image nette à ±3 vaut mieux qu'une image floue exacte
+  function sharp(kind, j) { const c = bm[O]; for (const t of SHARP) { const x = c.get(`${t}/${name(kind, j)}`); if (x) return x; } return null; }
   function best(kind, i, n) {
     const c = bm[O];
-    for (let d = 0; d <= 3; d++) for (const j of d ? [i - d, i + d] : [i]) {
-      if (j < 0 || j >= n) continue;
-      const s = sharp(kind, j); if (s) return s;
-    }
+    for (let d = 0; d <= 3; d++) for (const j of d ? [i - d, i + d] : [i]) { if (j >= 0 && j < n) { const s = sharp(kind, j); if (s) return s; } }
     for (let d = 0; d < n; d++) {
-      for (const j of d ? [i - d, i + d] : [i]) {
-        if (j < 0 || j >= n) continue;
-        const s = sharp(kind, j) || c.get(`lo/${name(kind, j)}`); if (s) return s;
-      }
+      for (const j of d ? [i - d, i + d] : [i]) { if (j < 0 || j >= n) continue; const s = sharp(kind, j) || c.get(`lo/${name(kind, j)}`); if (s) return s; }
       if (d > 3 && kind === "i") return best("s", 0, NS);
     }
     return null;
@@ -129,41 +172,55 @@
   // ---------- dessin ----------
   let W = 0, H = 0;
   function resize() {
-    const r = Math.min(devicePixelRatio || 1, 2);
-    W = cv.width = Math.round(innerWidth * r); H = cv.height = Math.round(innerHeight * r);
+    // jusqu'à 3 pixels physiques par pixel CSS : sur un téléphone 1080 px, le canevas fait 1080 px (net au pixel près)
+    const r = Math.min(devicePixelRatio || 1, 3);
+    // hauteur stable (100lvh) : la barre d'adresse Android qui apparaît/disparaît ne réalloue plus le canevas
+    const box = cv.parentElement || document.documentElement;
+    const nW = Math.round(box.clientWidth * r), nH = Math.round(box.clientHeight * r);
+    if (nW === W && nH === H) { onScroll(); return; }
+    W = cv.width = nW; H = cv.height = nH; lastA = null;
+    cx.imageSmoothingQuality = "high";
     const o = orient(); if (o !== O) { O = o; first(o); plan(); }
     onScroll(); dirty = true;
   }
   function cover(img, alpha, zoom) {
     const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
-    const s = Math.max(W / iw, H / ih) * zoom;
-    const w = iw * s, h = ih * s;
+    const s = Math.max(W / iw, H / ih) * zoom, w = iw * s, h = ih * s;
     cx.globalAlpha = alpha; cx.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
   }
-  // fondu entre deux images voisines uniquement si les deux sont nettes (images très rapprochées : pas d'image fantôme)
+  // fondu entre deux images voisines (très rapprochées) uniquement si les deux sont nettes
+  // ne redessine que si l'image affichée change (économise le processeur graphique des téléphones Android)
+  let lastA = null, lastB = null, lastT = -1, lastW = 0;
   function draw(kind, f, n, zoom) {
-    const a = Math.floor(f), t = f - a;
-    const A = best(kind, a, n);
+    const a = Math.floor(f), t = f - a, A = best(kind, a, n);
     if (!A) return false;
+    let B = null, tb = 0;
+    if (t > 0.02 && a + 1 < n) { B = sharp(kind, a + 1); if (!B || B === A || A.t === "lo") B = null; else tb = Math.round(t * 32) / 32; }
+    if (A === lastA && B === lastB && tb === lastT && W === lastW) return true;
+    lastA = A; lastB = B; lastT = tb; lastW = W;
     cover(A, 1, zoom);
-    if (t > 0.02 && a + 1 < n) {
-      const B = sharp(kind, a + 1);
-      if (B && B !== A && A.t !== "lo") cover(B, t, zoom);
-    }
+    if (B) cover(B, tb, zoom);
     cx.globalAlpha = 1; cv.dataset.t = A.t || "hd"; return true;
   }
 
   // ---------- défilement ----------
-  let target = 0, pos = 0, panelQ = 0, dirty = true;
+  // le vol continue pendant que le panneau final monte : pas de coupure à la fin
+  let target = 0, pos = 0, panelQ = 0;
+  function spanPx() { return Math.max(1, flight.offsetHeight - innerHeight * 0.25); }
   function onScroll() {
-    const span = Math.max(1, flight.offsetHeight - innerHeight);
+    const span = spanPx();
     target = Math.min(1, Math.max(0, scrollY / span));
     const docH = document.documentElement.scrollHeight - innerHeight;
     prog.style.transform = `scaleX(${docH > 0 ? scrollY / docH : 0})`;
-    // passage au panneau final : la ville s'assombrit, le contenu prend le relais
-    panelQ = Math.min(1, Math.max(0, (scrollY - span + innerHeight * 0.15) / (innerHeight * 0.7)));
-    dim.style.background = `rgba(8,10,15,${(panelQ * 0.5).toFixed(3)})`;
-    document.body.classList.toggle("inpanel", panelQ > 0.2);
+    const end = flight.offsetHeight - innerHeight;
+    panelQ = Math.min(1, Math.max(0, (scrollY - end + innerHeight * 0.35) / (innerHeight * 0.9)));
+    const e = panelQ * panelQ * (3 - 2 * panelQ);
+    dim.style.background = `rgba(8,10,15,${(e * 0.55).toFixed(3)})`;
+    if (sheet) {
+      sheet.style.opacity = (0.15 + 0.85 * e).toFixed(3);
+      sheet.style.transform = `translateY(${((1 - e) * 70).toFixed(1)}px) scale(${(0.955 + 0.045 * e).toFixed(4)})`;
+    }
+    document.body.classList.toggle("inpanel", panelQ > 0.25);
     if (scrollY > 8) { document.body.classList.add("moved"); if (!introDone) introDone = true; }
   }
   addEventListener("scroll", onScroll, { passive: true });
@@ -193,32 +250,37 @@
   }
 
   // ---------- ouverture : plongée vers la cathédrale ----------
-  let introDone = reduce || scrollY > 8, introStart = 0, introFade = introDone ? 1 : 0;
+  let introDone = reduce || scrollY > 8, introStart = 0, introFade = introDone ? 1 : 0, introU = 0, lastKeep = 0;
   const t00 = performance.now();
-  function introReady() { let n = 0; for (let i = 0; i < NI; i++) if (blobs[O].has(`lo/${name("i", i)}`) || blobs[O].has(`hd/${name("i", i)}`)) n++; return n; }
-  let introU = 0, lastKeep = 0;
+  function introReady() {
+    if (video) { let n = 0; for (let g = 0; g < Math.ceil(NI / VG); g++) if (raw[O].has(`vl/i${g2(g)}`) || raw[O].has(`v/i${g2(g)}`)) n++; return n >= Math.ceil(NI / VG); }
+    let n = 0; for (let i = 0; i < NI; i++) if (raw[O].has(`lo/${name("i", i)}`) || raw[O].has(`hd/${name("i", i)}`)) n++; return n >= NI;
+  }
+  // l'ouverture ne démarre que si les images de la suite sont prêtes (sinon on attendrait au milieu de la plongée)
+  function introDecoded() { let n = 0; for (let i = 0; i < 12; i++) if (sharp("i", i)) n++; return n >= 10; }
 
   let last = performance.now();
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     if (!introDone) {
-      // on démarre dès que l'ouverture est chargée, ou au plus tard après 1,2 s
-      if (!introStart && (introReady() >= NI || now - t00 > 1200) && best("i", 0, NI)) introStart = now;
+      if (!introStart && ((introReady() && introDecoded()) || now - t00 > 1600) && best("i", 0, NI)) introStart = now;
       if (introStart) {
         const u = (introU = Math.min(1, (now - introStart) / INTRO_MS));
         draw("i", u * (NI - 1), NI, 1);
         if (u >= 1) introDone = true;
       } else draw("i", 0, NI, 1);
     } else {
-      pos += (target - pos) * Math.min(1, dt * 7);
-      const breathe = reduce ? 1 : 1 + 0.01 * (1 - Math.cos(now / 4000)) * (1 - panelQ);
-      draw("s", pos * (NS - 1), NS, breathe);
+      // suit le doigt de près (réactif) tout en lissant les à-coups de la molette
+      pos += (target - pos) * Math.min(1, dt * 11);
+      if (Math.abs(target - pos) < 1e-5) pos = target;
+      draw("s", pos * (NS - 1), NS, 1);
       introFade = Math.min(1, introFade + dt * 1.6);
     }
-    if (now - lastKeep > 90) { lastKeep = now; upkeep(); }
+    if (now - lastKeep > 80) { lastKeep = now; upkeep(); }
     chapters_(introDone ? pos : 0); railUpdate(introDone ? pos : 0);
     requestAnimationFrame(frame);
   }
+
   // titres : apparition mot par mot
   for (const h of document.querySelectorAll(".ch .big")) {
     let i = 0;
@@ -239,21 +301,32 @@
     };
     walk(h);
   }
-  // repère des chapitres
   const rail = [...document.querySelectorAll(".rail i")];
   function railUpdate(p) {
     chapters.forEach((c, k) => { const r = rail[k]; if (!r) return; const f = Math.min(1, Math.max(0, (p - c.a) / (c.b - c.a))); r.style.setProperty("--f", f.toFixed(3)); r.classList.toggle("on", p >= c.a && p <= c.b + 0.03); });
   }
-  // panneau : chaque bloc apparaît en douceur
   const io = "IntersectionObserver" in window && new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }, { rootMargin: "0px 0px -8% 0px" });
-  if (io && !reduce) for (const el of document.querySelectorAll("#panel .sh, #panel .item, #panel .card, #panel .step, #panel .guide, #panel .price, #panel .install, #panel .final")) { el.classList.add("rv"); io.observe(el); }
-  resize(); plan();
-  // la HD suit la position : on replanifie quand on s'arrête de défiler
-  // la qualité suit la position : on replanifie pendant le défilement (au plus 4 fois par seconde) et à l'arrêt
-  let to, lastPlan = 0;
-  addEventListener("scroll", () => {
-    const t = performance.now(); if (t - lastPlan > 250) { lastPlan = t; plan(); }
-    clearTimeout(to); to = setTimeout(plan, 120);
-  }, { passive: true });
+  if (io && !reduce) for (const el of document.querySelectorAll("#panel .sh, #panel .f, #panel .sc, #panel .st, #panel .g, #panel .plan, #panel .inst, #panel .final, #panel footer")) { el.classList.add("rv"); io.observe(el); }
+
+  // ---------- démarrage ----------
+  async function start() {
+    first(O);
+    // vidéo si le navigateur sait décoder l'AV1 1440 px, sinon images AVIF
+    try {
+      if ("VideoDecoder" in window && "EncodedVideoChunk" in window && !/[?&]avif\b/.test(location.search)) {
+        const s = await VideoDecoder.isConfigSupported(vcfg("v", O));
+        video = !!(s && s.supported) && Object.keys(PK).some((k) => k.includes("/v/")) || (!Object.keys(PK).length && !!(s && s.supported));
+      }
+    } catch (e) { video = false; }
+    document.documentElement.dataset.mode = video ? "video" : "avif";
+    resize(); plan();
+    let to, lastPlan = 0;
+    addEventListener("scroll", () => {
+      const t = performance.now(); if (t - lastPlan > 250) { lastPlan = t; plan(); }
+      clearTimeout(to); to = setTimeout(plan, 120);
+    }, { passive: true });
+  }
+  resize();
+  start();
   requestAnimationFrame(frame);
 })();
