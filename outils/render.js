@@ -17,18 +17,18 @@ renderer.toneMappingExposure = 1.08;
 const ANISO = renderer.capabilities.getMaxAnisotropy();
 
 const scene = new THREE.Scene();
-const HZ = new THREE.Color("#d9e3ec");
-scene.fog = new THREE.FogExp2(HZ, 0.00018);
+const HZ = new THREE.Color("#cfdbe6");
+scene.fog = new THREE.FogExp2(HZ, 0.0003); // brume : la ville se fond doucement au loin
 const camera = new THREE.PerspectiveCamera(48, 1, 1, 80000);
 
 // Ciel
 const SUN = new THREE.Vector3(-0.5, 0.45, -0.74).normalize();
 scene.add(new THREE.Mesh(new THREE.SphereGeometry(60000, 64, 32), new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false,
-  uniforms: { top: { value: new THREE.Color("#2f7bdc") }, mid: { value: new THREE.Color("#a3cdf2") }, bot: { value: HZ }, sun: { value: SUN } },
+  uniforms: { top: { value: new THREE.Color("#2f7bdc") }, mid: { value: new THREE.Color("#a2c9ef") }, bot: { value: HZ }, sun: { value: SUN } },
   vertexShader: "varying vec3 p;void main(){p=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
   fragmentShader: `uniform vec3 top,mid,bot,sun;varying vec3 p;void main(){
-    float h=clamp(p.y*1.4,0.,1.);vec3 c=mix(bot,mid,smoothstep(0.,.22,h));c=mix(c,top,smoothstep(.18,.95,h));
+    float h=clamp(p.y*1.4,0.,1.);vec3 c=mix(bot,mid,smoothstep(0.,.32,h));c=mix(c,top,smoothstep(.22,1.,h));
     float s=max(dot(p,sun),0.);c+=vec3(1.,.88,.65)*(pow(s,900.)*3.+pow(s,30.)*.3+pow(s,5.)*.1);gl_FragColor=vec4(c,1.);}`,
 })));
 
@@ -88,7 +88,9 @@ function makeMat(map) {
   };
   return m;
 }
-const prep = (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; return t; };
+// mémoire : une fois la texture envoyée au GPU, on libère la copie côté JS
+function freeAfterUpload(t) { t.onUpdate = () => { if (t.image && t.image.close) t.image.close(); if (t.mipmaps) t.mipmaps.length = 0; t.onUpdate = null; }; renderer.initTexture(t); }
+const prep = (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; freeAfterUpload(t); return t; };
 const ktx2 = new KTX2Loader().setTranscoderPath("/site/basis/").detectSupport(renderer);
 const gltf = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
 const get = async (u) => { const r = await fetch(U(u)); if (!r.ok) throw new Error(u); return r.arrayBuffer(); };
@@ -114,6 +116,22 @@ await Promise.all(Array.from({ length: 4 }, async (_, w) => {
   }
 }));
 
+// Anneau : ~840 dalles de photomaillage autour (textures 1K puis 512, maillage simplifié) : la vraie ville jusqu'à 1,5 km
+{
+  const ids = (await (await fetch("/ringids.txt")).text()).split(/\s+/).filter(Boolean);
+  const plainLoader = new GLTFLoader();
+  let n = 0;
+  await Promise.all(Array.from({ length: 6 }, async (_, w) => {
+    for (let i = w; i < ids.length; i += 6) {
+      const r = await fetch(`/ring/${ids[i]}.glb`); if (!r.ok) continue;
+      let g; try { g = await plainLoader.parseAsync(await r.arrayBuffer(), ""); } catch (e) { continue; }
+      g.scene.traverse((o) => { if (o.isMesh) { const m = o.material.map; o.material = makeMat(m && prep(m)); } });
+      city.add(g.scene); if (++n % 50 === 0) log("anneau", n);
+    }
+  }));
+  log("anneau ok", n);
+}
+
 // Trajectoire (identique au site)
 const orbit = new THREE.CatmullRomCurve3([
   [2.36, 430, 290], [1.75, 300, 190], [1.0, 235, 135], [0.2, 215, 120], [-0.7, 240, 140], [-1.6, 330, 220], [-2.5, 560, 430],
@@ -124,7 +142,7 @@ const pose = (o, P) => P.set(Math.cos(o.x) * o.y, o.z, Math.sin(o.x) * o.y);
 const P = new THREE.Vector3(), L = new THREE.Vector3(), O2 = new THREE.Vector3(), L0 = new THREE.Vector3();
 
 window.R = {
-  size(w, h) { renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w / h < 0.8 ? 62 : 48; camera.updateProjectionMatrix(); },
+  size(w, h, ss = 1) { renderer.setSize(Math.round(w * ss), Math.round(h * ss), false); camera.aspect = w / h; camera.fov = w / h < 0.8 ? 62 : 48; camera.updateProjectionMatrix(); },
   // p : position du scroll (0..1) ; k : avancement de l'ouverture (0 = très haut, 1 = trajectoire)
   frame(p, k, q = 0.86) {
     O2.copy(orbit.getPoint(p)); aim.getPoint(p, L);

@@ -2,7 +2,7 @@
 // Chaque image a été calculée à l'avance à partir du photomaillage 3D complet (textures HD, cathédrale en 4K) :
 // le navigateur n'a plus qu'à afficher des images. Trois niveaux : BD 400 px, 720 px, HD 1080 px.
 (() => {
-  const NI = 48, NS = 144, INTRO_MS = 3200;
+  const NI = 72, NS = 288, INTRO_MS = 3400;
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const cv = document.getElementById("fly"), cx = cv.getContext("2d", { alpha: false });
   const flight = document.getElementById("flight"), dim = document.getElementById("dim"), prog = document.getElementById("prog");
@@ -22,11 +22,14 @@
   const decoding = new Set(), fetched = new Set();
   let queue = [], active = 0;
   const MAX = 4;
-  // première image HD seule (préchargée par la page) : affichée tout de suite
-  for (const o of ["p", "l"]) {
-    const img = new Image(); img.decoding = "async"; img.src = `f/${o}/hd/i000.avif`;
-    img.decode().then(() => { if (!bm[o].has("hd/i000")) { img.keep = true; bm[o].set("hd/i000", img); } }, () => {});
+  // première image (720 px, ~90 Ko, préchargée par la page) : affichée tout de suite, seulement pour l'orientation courante
+  const firstDone = new Set();
+  function first(o) {
+    if (firstDone.has(o)) return; firstDone.add(o);
+    const img = new Image(); img.decoding = "async"; img.src = `f/${o}/first.avif`;
+    img.decode().then(() => { if (!bm[o].has("md/i000")) { img.keep = true; img.t = "md"; bm[o].set("md/i000", img); dirty = true; } }, () => {});
   }
+  first(O);
   async function load(o, tier, kind, g) {
     const key = `${o}/${tier}/${kind}${String(g).padStart(2, "0")}`;
     if (fetched.has(key)) return; fetched.add(key);
@@ -109,7 +112,7 @@
   function sharp(kind, j) { const c = bm[O]; return c.get(`hd/${name(kind, j)}`) || c.get(`md/${name(kind, j)}`); }
   function best(kind, i, n) {
     const c = bm[O];
-    for (let d = 0; d <= 2; d++) for (const j of d ? [i - d, i + d] : [i]) {
+    for (let d = 0; d <= 3; d++) for (const j of d ? [i - d, i + d] : [i]) {
       if (j < 0 || j >= n) continue;
       const s = sharp(kind, j); if (s) return s;
     }
@@ -128,7 +131,7 @@
   function resize() {
     const r = Math.min(devicePixelRatio || 1, 2);
     W = cv.width = Math.round(innerWidth * r); H = cv.height = Math.round(innerHeight * r);
-    const o = orient(); if (o !== O) { O = o; plan(); }
+    const o = orient(); if (o !== O) { O = o; first(o); plan(); }
     onScroll(); dirty = true;
   }
   function cover(img, alpha, zoom) {
@@ -137,11 +140,17 @@
     const w = iw * s, h = ih * s;
     cx.globalAlpha = alpha; cx.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
   }
-  // une seule image à la fois, jamais deux superposées (sinon effet de flou / image fantôme)
+  // fondu entre deux images voisines uniquement si les deux sont nettes (images très rapprochées : pas d'image fantôme)
   function draw(kind, f, n, zoom) {
-    const A = best(kind, Math.round(f), n);
+    const a = Math.floor(f), t = f - a;
+    const A = best(kind, a, n);
     if (!A) return false;
-    cover(A, 1, zoom); cx.globalAlpha = 1; cv.dataset.t = A.t || "hd"; return true;
+    cover(A, 1, zoom);
+    if (t > 0.02 && a + 1 < n) {
+      const B = sharp(kind, a + 1);
+      if (B && B !== A && A.t !== "lo") cover(B, t, zoom);
+    }
+    cx.globalAlpha = 1; cv.dataset.t = A.t || "hd"; return true;
   }
 
   // ---------- défilement ----------
@@ -207,9 +216,37 @@
       introFade = Math.min(1, introFade + dt * 1.6);
     }
     if (now - lastKeep > 90) { lastKeep = now; upkeep(); }
-    chapters_(introDone ? pos : 0);
+    chapters_(introDone ? pos : 0); railUpdate(introDone ? pos : 0);
     requestAnimationFrame(frame);
   }
+  // titres : apparition mot par mot
+  for (const h of document.querySelectorAll(".ch .big")) {
+    let i = 0;
+    const walk = (node) => {
+      for (const c of [...node.childNodes]) {
+        if (c.nodeType === 3) {
+          const frag = document.createDocumentFragment();
+          for (const part of c.textContent.split(/(\s+)/)) {
+            if (!part) continue;
+            if (/^\s+$/.test(part)) { frag.append(" "); continue; }
+            const w = document.createElement("span"); w.className = "w";
+            const inner = document.createElement("span"); inner.textContent = part; inner.style.setProperty("--i", i++);
+            w.append(inner); frag.append(w);
+          }
+          c.replaceWith(frag);
+        } else if (c.nodeType === 1) walk(c);
+      }
+    };
+    walk(h);
+  }
+  // repère des chapitres
+  const rail = [...document.querySelectorAll(".rail i")];
+  function railUpdate(p) {
+    chapters.forEach((c, k) => { const r = rail[k]; if (!r) return; const f = Math.min(1, Math.max(0, (p - c.a) / (c.b - c.a))); r.style.setProperty("--f", f.toFixed(3)); r.classList.toggle("on", p >= c.a && p <= c.b + 0.03); });
+  }
+  // panneau : chaque bloc apparaît en douceur
+  const io = "IntersectionObserver" in window && new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }, { rootMargin: "0px 0px -8% 0px" });
+  if (io && !reduce) for (const el of document.querySelectorAll("#panel .sh, #panel .item, #panel .card, #panel .step, #panel .guide, #panel .price, #panel .install, #panel .final")) { el.classList.add("rv"); io.observe(el); }
   resize(); plan();
   // la HD suit la position : on replanifie quand on s'arrête de défiler
   // la qualité suit la position : on replanifie pendant le défilement (au plus 4 fois par seconde) et à l'arrêt

@@ -11,7 +11,13 @@ def proj(geom):
 # couverture du photomaillage en coordonnées scène
 CX0, CX1 = 14805 - 15261.21, 15782 - 15261.21
 CZ0, CZ1 = -(21032 - 20481.8), -(19902 - 20481.8)
-def inside(c, m=0): return CX0 + m < c[0] < CX1 - m and CZ0 + m < c[1] < CZ1 - m
+import os
+# couverture réelle : boîtes englobantes de toutes les dalles de photomaillage (centre + anneau)
+BB = np.array(list(json.load(open('/home/user/tiles_bbox.json')).values())) if os.path.exists('/home/user/tiles_bbox.json') else None
+def inside(c, m=0):
+    if BB is None: return CX0 + m < c[0] < CX1 - m and CZ0 + m < c[1] < CZ1 - m
+    X, Y = c[0] + 15261.21, -c[1] + 20481.8
+    return bool(np.any((BB[:, 0] + 4 < X) & (X < BB[:, 2] - 4) & (BB[:, 1] + 4 < Y) & (Y < BB[:, 3] - 4)))
 
 # ---------- sol : texture 4096 sur 14 km ----------
 R = 7000; N = 4096; S = N / (2 * R)
